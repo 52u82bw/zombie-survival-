@@ -38,6 +38,8 @@ class DuelRoom {
 	constructor(code, onEmpty, options = {}) {
 		this.code = code;
 		this.onEmpty = onEmpty;
+		this.antiCheat = options.antiCheat || null;
+		this.onMatchComplete = options.onMatchComplete || null;
 		this.phase = "lobby"; // "lobby" | "playing" | "ended"
 		this.players = []; // max 2
 		this.hostId = null;
@@ -66,7 +68,7 @@ class DuelRoom {
 		return this.players.find((p) => p.id === playerId) || null;
 	}
 
-	addPlayer(id, nickname, send) {
+	addPlayer(id, nickname, send, meta = {}) {
 		if (this.isFull()) return { error: "Room is full (2/2 players)." };
 		if (this.phase !== "lobby") return { error: "Match already in progress." };
 		const usedSlots = new Set(this.players.map((p) => p.slot));
@@ -74,6 +76,9 @@ class DuelRoom {
 		const spawn = DUEL_SPAWNS[slot];
 		const player = {
 			id,
+			accountId: meta.accountId || null,
+			skinColor: meta.skinColor || (slot === 0 ? "#67c8c0" : "#ff8a5b"),
+			kick: meta.kick || null,
 			slot,
 			nickname,
 			send,
@@ -122,6 +127,15 @@ class DuelRoom {
 		}
 
 		if (this.phase === "playing") {
+			if (this.onMatchComplete && removed.accountId) {
+				this.onMatchComplete(removed.accountId, {
+					won: false,
+					draw: false,
+					kills: 0,
+					deaths: 1,
+					damageDealt: removed.damageDealt
+				});
+			}
 			const survivor = this.players[0];
 			this.finishMatch(survivor, "disconnect");
 			this.pushSystemChat(`${removed.nickname} disconnected. ${survivor.nickname} wins!`);
@@ -189,6 +203,23 @@ class DuelRoom {
 		const p = this.getPlayer(playerId);
 		if (!p || p.hp <= 0) return;
 
+		if (this.antiCheat) {
+			const opponents = this.players.filter((pl) => pl.id !== playerId && pl.hp > 0);
+			const check = this.antiCheat.inspectInput(p, payload, opponents);
+			if (check.verdict.action === "warn") {
+				p.send(JSON.stringify({
+					type: "anti_cheat_warning",
+					reason: check.verdict.reason,
+					strikes: check.verdict.strikes
+				}));
+			} else if (check.verdict.action === "kick") {
+				if (p.kick) p.kick(check.verdict.reason);
+				this.removePlayer(playerId, "disconnect");
+				return;
+			}
+			if (!check.allow) return;
+		}
+
 		let moveX = Number(payload.moveX);
 		let moveY = Number(payload.moveY);
 		if (!Number.isFinite(moveX)) moveX = 0;
@@ -221,6 +252,15 @@ class DuelRoom {
 		const p = this.getPlayer(playerId);
 		if (!p || p.hp <= 0) return;
 		if (typeof weaponId !== "string" || !Object.prototype.hasOwnProperty.call(WEAPONS, weaponId)) return;
+		if (this.antiCheat) {
+			const check = this.antiCheat.inspectWeaponSwitch(p);
+			if (check.verdict.action === "kick") {
+				if (p.kick) p.kick(check.verdict.reason);
+				this.removePlayer(playerId, "disconnect");
+				return;
+			}
+			if (!check.allow) return;
+		}
 		if (p.activeWeapon !== weaponId) {
 			p.activeWeapon = weaponId;
 			p.fireCooldown = Math.min(p.fireCooldown, 0.12);
@@ -602,6 +642,20 @@ class DuelRoom {
 		} else if (reason === "draw") {
 			this.pushSystemChat("Match ended in a draw!");
 		}
+		if (this.onMatchComplete) {
+			for (const p of this.players) {
+				if (!p.accountId) continue;
+				const won = Boolean(winner && p.id === winner.id);
+				const draw = !winner;
+				this.onMatchComplete(p.accountId, {
+					won,
+					draw,
+					kills: won && reason !== "draw" ? 1 : 0,
+					deaths: !won && !draw ? 1 : 0,
+					damageDealt: p.damageDealt
+				});
+			}
+		}
 		this.broadcast({
 			type: "match_end",
 			result: this.lastResult,
@@ -642,6 +696,7 @@ class DuelRoom {
 				id: p.id,
 				slot: p.slot,
 				nickname: p.nickname,
+				skinColor: p.skinColor,
 				x: round1(p.x),
 				y: round1(p.y),
 				aim: round2(p.aim),

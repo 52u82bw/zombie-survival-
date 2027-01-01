@@ -11916,6 +11916,32 @@ function normalizeRoomCode(raw) {
 	}
 	return clean;
 }
+var BR_ARENA_WIDTH = 3600;
+var BR_ARENA_HEIGHT = 2700;
+var BR_OBSTACLES = (() => {
+	const obs = [];
+	const cols = 6;
+	const rows = 4;
+	const cellW = BR_ARENA_WIDTH / cols;
+	const cellH = BR_ARENA_HEIGHT / rows;
+	for (let r = 0; r < rows; r++) {
+		for (let c = 0; c < cols; c++) {
+			const cx = Math.round(c * cellW + cellW / 2);
+			const cy = Math.round(r * cellH + cellH / 2);
+			const hash = (r * 13 + c * 7 + r * c * 3) % 4;
+			if (hash === 0) obs.push({ x: cx - 56, y: cy - 29, w: 112, h: 58, kind: "car" });
+			else if (hash === 1) obs.push({ x: cx - 48, y: cy - 18, w: 96, h: 36, kind: "barricade" });
+			else if (hash === 2) obs.push({ x: cx - 27, y: cy - 27, w: 54, h: 54, kind: "crate" });
+			else obs.push({ x: cx - 10, y: cy - 10, w: 20, h: 20, kind: "lamp" });
+			const ox = cx + ((c % 2 === 0) ? 140 : -194);
+			const oy = cy + ((r % 2 === 0) ? 110 : -164);
+			if (ox > 120 && ox < BR_ARENA_WIDTH - 174 && oy > 120 && oy < BR_ARENA_HEIGHT - 174) {
+				obs.push({ x: ox, y: oy, w: 54, h: 54, kind: "crate" });
+			}
+		}
+	}
+	return obs;
+})();
 // node_modules/react/cjs/react-jsx-runtime.production.js
 /**
 * @license React
@@ -12734,7 +12760,7 @@ var GameOverModal = ({ summary, liked, likeCount, onRestart, onMainMenu, onToggl
 	});
 };
 // src/components/TitleScreen.tsx
-var TitleScreen = ({ savedStats, sfxEnabled, musicEnabled, onStart, onCreateRoom, onToggleSfx, onToggleMusic, onToggleLike }) => {
+var TitleScreen = ({ savedStats, sfxEnabled, musicEnabled, profile, onStart, onCreateRoom, onFindMatch, onOpenAccount, onToggleSfx, onToggleMusic, onToggleLike }) => {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-6 md:p-8 pointer-events-none",
 		style: { background: "linear-gradient(180deg, rgba(8,11,16,0.72) 0%, rgba(8,11,16,0.34) 48%, rgba(8,11,16,0.86) 100%)" },
@@ -12794,6 +12820,16 @@ var TitleScreen = ({ savedStats, sfxEnabled, musicEnabled, onStart, onCreateRoom
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-1.5 sm:gap-2 shrink-0",
 					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							"data-testid": "account-btn",
+							onClick: (e) => {
+								e.currentTarget.blur();
+								onOpenAccount();
+							},
+							className: "pixel-btn mp-btn-dark min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 text-[10px] sm:text-xs font-pixel flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+							children: profile ? `${profile.username} LV.${profile.progress.level}` : "ACCOUNT"
+						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							onClick: (e) => {
@@ -13033,8 +13069,18 @@ var TitleScreen = ({ savedStats, sfxEnabled, musicEnabled, onStart, onCreateRoom
 									e.currentTarget.blur();
 									onCreateRoom();
 								},
-								className: "pixel-btn mp-btn-teal min-h-[46px] md:min-h-[54px] px-6 md:px-8 text-base md:text-xl font-pixel tracking-wider cursor-pointer whitespace-nowrap",
+								className: "pixel-btn mp-btn-teal min-h-[46px] md:min-h-[54px] px-5 md:px-7 text-sm md:text-lg font-pixel tracking-wider cursor-pointer whitespace-nowrap",
 								children: "CREATE ROOM"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								"data-testid": "find-match-btn",
+								onClick: (e) => {
+									e.currentTarget.blur();
+									onFindMatch();
+								},
+								className: "pixel-btn mp-btn-gold min-h-[46px] md:min-h-[54px] px-5 md:px-7 text-sm md:text-lg font-pixel tracking-wider cursor-pointer whitespace-nowrap",
+								children: "FIND MATCH (100P)"
 							})
 						]
 					})
@@ -14095,6 +14141,10 @@ var ZombieSurvivalEngine = class {
 		this.mpLastSentFiring = false;
 		this.mpChatFocused = false;
 		this.mpMatchEnded = false;
+		this.mpIsBr = false;
+		this.mpArenaW = ARENA_WIDTH;
+		this.mpArenaH = ARENA_HEIGHT;
+		this.mpZone = null;
 		this.camX = ARENA_WIDTH / 2;
 		this.camY = ARENA_HEIGHT / 2;
 		this.trauma = 0;
@@ -14645,6 +14695,10 @@ var ZombieSurvivalEngine = class {
 	enterDuelMode(playerId, initialSnapshot, sendInputFn) {
 		this.clearInputs();
 		this.mpMode = true;
+		this.mpIsBr = false;
+		this.mpArenaW = ARENA_WIDTH;
+		this.mpArenaH = ARENA_HEIGHT;
+		this.mpZone = null;
 		this.mpMatchEnded = false;
 		this.mpPlayerId = playerId;
 		this.mpSendInput = sendInputFn;
@@ -14672,9 +14726,44 @@ var ZombieSurvivalEngine = class {
 		}
 		this.syncDocumentState();
 	}
+	enterBrMode(playerId, initialSnapshot, arenaW, arenaH, sendInputFn) {
+		this.clearInputs();
+		this.mpMode = true;
+		this.mpIsBr = true;
+		this.mpArenaW = arenaW || BR_ARENA_WIDTH;
+		this.mpArenaH = arenaH || BR_ARENA_HEIGHT;
+		this.mpZone = initialSnapshot ? initialSnapshot.zone : null;
+		this.mpMatchEnded = false;
+		this.mpPlayerId = playerId;
+		this.mpSendInput = sendInputFn;
+		this.mpInputSeq = 0;
+		this.mpInputTimer = 0;
+		this.mpLastSentFiring = false;
+		this.mpPlayers = [];
+		this.mpBullets = [];
+		this.phase = "playing";
+		this.modal = "none";
+		this.trauma = 0;
+		this.hitstopTimer = 0;
+		for (const b of this.bullets) b.active = false;
+		for (const p of this.particles) p.active = false;
+		for (const t of this.floatingTexts) t.active = false;
+		for (const sw of this.shockwaves) sw.active = false;
+		for (const d of this.decals) d.active = false;
+		this.sound.unlock();
+		this.sound.setMusicPlaying(true, 2);
+		if (initialSnapshot) this.applyDuelSnapshot(initialSnapshot, true);
+		const me = this.mpPlayers.find((p) => p.id === this.mpPlayerId) || this.mpPlayers[0];
+		if (me) {
+			this.camX = me.x;
+			this.camY = me.y;
+		}
+		this.syncDocumentState();
+	}
 	applyDuelSnapshot(snap, snapImmediate = false) {
 		if (!snap) return;
 		this.mpSnapshot = snap;
+		if (snap.zone) this.mpZone = snap.zone;
 		const prevPlayers = new Map(this.mpPlayers.map((p) => [p.id, p]));
 		this.mpPlayers = (snap.players || []).map((p) => {
 			const prev = prevPlayers.get(p.id);
@@ -14728,6 +14817,10 @@ var ZombieSurvivalEngine = class {
 	}
 	exitDuelMode() {
 		this.mpMode = false;
+		this.mpIsBr = false;
+		this.mpArenaW = ARENA_WIDTH;
+		this.mpArenaH = ARENA_HEIGHT;
+		this.mpZone = null;
 		this.mpMatchEnded = false;
 		this.mpPlayerId = null;
 		this.mpSendInput = null;
@@ -15064,10 +15157,12 @@ var ZombieSurvivalEngine = class {
 		}
 		const halfViewW = this.viewW / (2 * this.zoom);
 		const halfViewH = this.viewH / (2 * this.zoom);
-		if (halfViewW * 2 < ARENA_WIDTH) this.camX = Math.max(halfViewW, Math.min(ARENA_WIDTH - halfViewW, this.camX));
-		else this.camX = ARENA_WIDTH / 2;
-		if (halfViewH * 2 < ARENA_HEIGHT) this.camY = Math.max(halfViewH, Math.min(ARENA_HEIGHT - halfViewH, this.camY));
-		else this.camY = ARENA_HEIGHT / 2;
+		const aw = this.mpIsBr ? this.mpArenaW : ARENA_WIDTH;
+		const ah = this.mpIsBr ? this.mpArenaH : ARENA_HEIGHT;
+		if (halfViewW * 2 < aw) this.camX = Math.max(halfViewW, Math.min(aw - halfViewW, this.camX));
+		else this.camX = aw / 2;
+		if (halfViewH * 2 < ah) this.camY = Math.max(halfViewH, Math.min(ah - halfViewH, this.camY));
+		else this.camY = ah / 2;
 	}
 	updatePlayer(dt) {
 		let moveX = this.touchMoveX;
@@ -15787,7 +15882,26 @@ var ZombieSurvivalEngine = class {
 		const sy = Math.max(0, Math.floor(this.camY - visHalfH));
 		const sw = Math.min(ARENA_WIDTH - sx, Math.ceil(visHalfW * 2));
 		const sh = Math.min(ARENA_HEIGHT - sy, Math.ceil(visHalfH * 2));
-		if (sw > 0 && sh > 0) ctx.drawImage(this.floorCache, sx, sy, sw, sh, sx, sy, sw, sh);
+		if (this.mpMode && this.mpIsBr) {
+			const startC = Math.max(0, Math.floor((this.camX - visHalfW) / 48));
+			const endC = Math.min(Math.ceil(this.mpArenaW / 48) - 1, Math.ceil((this.camX + visHalfW) / 48));
+			const startR = Math.max(0, Math.floor((this.camY - visHalfH) / 48));
+			const endR = Math.min(Math.ceil(this.mpArenaH / 48) - 1, Math.ceil((this.camY + visHalfH) / 48));
+			for (let r = startR; r <= endR; r++) {
+				for (let c = startC; c <= endC; c++) {
+					const hash = (r * 37 + c * 17 + r * c * 3) % 19;
+					let idx = 0;
+					if (hash === 1 || hash === 11) idx = 1;
+					else if (hash === 4) idx = 2;
+					else if (hash === 7 || hash === 14) idx = 3;
+					else if (hash === 17) idx = 4;
+					ctx.drawImage(this.sprites.groundTiles[idx], c * 48, r * 48);
+				}
+			}
+			ctx.strokeStyle = "#354152";
+			ctx.lineWidth = 24;
+			ctx.strokeRect(12, 12, this.mpArenaW - 24, this.mpArenaH - 24);
+		} else if (sw > 0 && sh > 0) ctx.drawImage(this.floorCache, sx, sy, sw, sh, sx, sy, sw, sh);
 		if (this.mpMode) {
 			this.renderDuelWorld(ctx);
 			ctx.restore();
@@ -16004,7 +16118,8 @@ var ZombieSurvivalEngine = class {
 		const nowMs = performance.now();
 		const lampAlpha = 0.09 + Math.sin(nowMs * 0.008) * 0.03;
 		const beaconRed = Math.floor(nowMs / 340) % 2 === 0;
-		for (const obs of ARENA_OBSTACLES) if (obs.kind === "lamp") {
+		const activeObs = this.mpIsBr ? BR_OBSTACLES : ARENA_OBSTACLES;
+		for (const obs of activeObs) if (obs.kind === "lamp") {
 			ctx.fillStyle = `rgba(255, 214, 102, ${lampAlpha.toFixed(3)})`;
 			ctx.fillRect(obs.x - 16, obs.y - 16, 52, 52);
 		} else if (obs.kind === "car") {
@@ -16021,17 +16136,31 @@ var ZombieSurvivalEngine = class {
 			ctx.drawImage(this.flashlightCache, 0, -Math.floor(this.flashlightCache.height / 2));
 			ctx.restore();
 		}
-		for (const obs of ARENA_OBSTACLES) {
+		for (const obs of activeObs) {
 			ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
 			ctx.fillRect(obs.x + 5, obs.y + 7, obs.w, obs.h);
 			const sprite = obs.kind === "crate" ? this.sprites.crate : obs.kind === "barricade" ? this.sprites.barricade : obs.kind === "car" ? this.sprites.car : this.sprites.lamp;
 			ctx.drawImage(sprite, obs.x, obs.y);
 		}
+		if (this.mpIsBr && this.mpZone) {
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(0, 0, this.mpArenaW, this.mpArenaH);
+			ctx.arc(this.mpZone.cx, this.mpZone.cy, Math.max(10, this.mpZone.r), 0, Math.PI * 2, true);
+			ctx.fillStyle = "rgba(180, 30, 42, 0.24)";
+			ctx.fill("evenodd");
+			ctx.strokeStyle = "#38f8ff";
+			ctx.lineWidth = 4;
+			ctx.beginPath();
+			ctx.arc(this.mpZone.cx, this.mpZone.cy, Math.max(10, this.mpZone.r), 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.restore();
+		}
 		for (const pl of this.mpPlayers) {
 			if (pl.hp <= 0) continue;
 			const frameIdx = Math.floor(pl.walkDist / 16) % 4;
 			const sprite = pl.hurtFlash > 0.1 ? this.sprites.playerHit : this.sprites.playerFrames[frameIdx];
-			const ringColor = pl.slot === 0 ? "#67c8c0" : "#ff8a5b";
+			const ringColor = pl.skinColor || (pl.slot === 0 ? "#67c8c0" : "#ff8a5b");
 			ctx.fillStyle = "rgba(0,0,0,0.5)";
 			ctx.beginPath();
 			ctx.ellipse(pl.rx, pl.ry + 13, 12, 5.5, 0, 0, Math.PI * 2);
@@ -16867,6 +16996,349 @@ var DuelResultModal = ({ result, myPlayerId, rematchReadyIds, opponentLeft, onRe
 		})
 	});
 };
+var AccountModal = ({ profile, authToken, onAuth, onLogout, onProfileUpdate, onClose }) => {
+	const [tab, setTab] = (0, import_react.useState)("profile");
+	const [authMode, setAuthMode] = (0, import_react.useState)("login");
+	const [username, setUsername] = (0, import_react.useState)("");
+	const [password, setPassword] = (0, import_react.useState)("");
+	const [err, setErr] = (0, import_react.useState)(null);
+	const [busy, setBusy] = (0, import_react.useState)(false);
+	const [shopItems, setShopItems] = (0, import_react.useState)([]);
+	const [leaderboard, setLeaderboard] = (0, import_react.useState)([]);
+	(0, import_react.useEffect)(() => {
+		if (tab === "inventory") {
+			fetch("/api/shop").then((r) => r.json()).then((d) => setShopItems(d.items || [])).catch(() => {});
+		} else if (tab === "top") {
+			fetch("/api/leaderboard").then((r) => r.json()).then((d) => setLeaderboard(d.entries || [])).catch(() => {});
+		}
+	}, [tab]);
+	const submitAuth = async (e) => {
+		e.preventDefault();
+		setErr(null);
+		setBusy(true);
+		try {
+			const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+			const res = await fetch(endpoint, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ username: username.trim(), password })
+			});
+			const data = await res.json();
+			if (!res.ok || data.error) { setErr(data.error || "Request failed."); return; }
+			onAuth(data.token, data.profile);
+			setPassword("");
+		} catch {
+			setErr("Unable to reach server.");
+		} finally {
+			setBusy(false);
+		}
+	};
+	const handleBuy = async (itemId) => {
+		setErr(null);
+		try {
+			const res = await fetch("/api/shop/buy", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ itemId })
+			});
+			const data = await res.json();
+			if (!res.ok || data.error) { setErr(data.error || "Purchase failed."); return; }
+			onProfileUpdate(data.profile);
+		} catch { setErr("Purchase failed."); }
+	};
+	const handleEquip = async (itemId) => {
+		setErr(null);
+		try {
+			const res = await fetch("/api/inventory/equip", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ itemId })
+			});
+			const data = await res.json();
+			if (!res.ok || data.error) { setErr(data.error || "Equip failed."); return; }
+			onProfileUpdate(data.profile);
+		} catch { setErr("Equip failed."); }
+	};
+	const ownedIds = profile ? new Set(profile.inventory.map((i) => i.itemId)) : new Set();
+	const xpPct = profile ? Math.min(100, Math.round((profile.progress.xp / Math.max(1, profile.progress.nextLevelXp)) * 100)) : 0;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "mp-overlay",
+		role: "dialog",
+		"aria-modal": "true",
+		"data-testid": "account-modal",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "pixel-panel mp-panel",
+			style: { maxWidth: 480 },
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { className: "mp-heading", children: profile ? profile.username : "ACCOUNT" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "mp-tabs",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: `mp-tab-btn ${tab === "profile" ? "mp-tab-active" : ""}`, onClick: () => setTab("profile"), children: "PROFILE" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: `mp-tab-btn ${tab === "inventory" ? "mp-tab-active" : ""}`, onClick: () => setTab("inventory"), children: "INVENTORY" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: `mp-tab-btn ${tab === "top" ? "mp-tab-active" : ""}`, onClick: () => setTab("top"), children: "TOP 10" })
+					]
+				}),
+				err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-error", role: "alert", children: err }),
+				tab === "profile" && !profile && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: submitAuth,
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: "Save your inventory, stats, wins, coins, and level in the database." }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-field", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "mp-label", htmlFor: "acc-user", children: "USERNAME (3-16 CHARS)" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: "acc-user", className: "mp-input", value: username, maxLength: 16, onChange: (e) => setUsername(e.target.value), placeholder: "survivor_01", autoComplete: "username" })
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-field", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "mp-label", htmlFor: "acc-pass", children: "PASSWORD (6+ CHARS)" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: "acc-pass", type: "password", className: "mp-input", value: password, maxLength: 72, onChange: (e) => setPassword(e.target.value), placeholder: "••••••", autoComplete: authMode === "register" ? "new-password" : "current-password" })
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "submit", disabled: busy, "data-testid": "auth-submit-btn", className: "pixel-btn pixel-btn-primary mp-grow min-h-[42px] font-pixel text-xs cursor-pointer", children: busy ? "..." : authMode === "register" ? "CREATE ACCOUNT" : "SIGN IN" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-dark min-h-[42px] px-4 font-pixel text-xs cursor-pointer", onClick: onClose, children: "CLOSE" })
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { textAlign: "center", marginTop: 10 }, children:
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "mp-link-btn", onClick: () => { setErr(null); setAuthMode(authMode === "login" ? "register" : "login"); }, children: authMode === "login" ? "Need an account? Register" : "Already have an account? Sign in" })
+						})
+					]
+				}),
+				tab === "profile" && profile && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-xp-wrap", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", style: { justifyContent: "space-between", fontSize: 11, fontFamily: "JetBrains Mono, monospace" }, children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#67c8c0", fontWeight: 700 }, children: ["LEVEL ", profile.progress.level] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { style: { color: "#ffd166", fontWeight: 700 }, children: ["COINS: ", profile.progress.coins] })
+							] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-xp-bar", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-xp-fill", style: { width: `${xpPct}%` } }) }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-subpill", style: { marginTop: 4 }, children: ["XP ", profile.progress.xp, " / ", profile.progress.nextLevelXp] })
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-stats-grid", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "WINS" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.stats.wins })] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "KILLS" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.stats.kills })] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "MATCHES" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.stats.matchesPlayed })] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "DAMAGE" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.stats.damageDealt })] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "SOLO BEST" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.progress.soloBestScore })] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "BEST WAVE" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: profile.progress.soloBestWave })] })
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-dark mp-grow min-h-[40px] font-pixel text-xs cursor-pointer", onClick: onLogout, children: "SIGN OUT" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn pixel-btn-primary mp-grow min-h-[40px] font-pixel text-xs cursor-pointer", onClick: onClose, children: "DONE" })
+						] })
+					]
+				}),
+				tab === "inventory" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [
+						!profile && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: "Sign in on the PROFILE tab to buy and equip cosmetic skins." }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-skin-grid", children: shopItems.map((it) => {
+							const owned = ownedIds.has(it.id);
+							const equipped = profile && profile.progress.equippedSkin === it.id;
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `mp-skin-card ${equipped ? "mp-skin-equipped" : ""}`,
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "mp-skin-swatch", style: { backgroundColor: it.color } }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "mp-player-name", style: { fontSize: 10 }, children: it.name })
+									] }),
+									profile && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										disabled: equipped || (!owned && profile.progress.coins < it.cost),
+										onClick: () => owned ? handleEquip(it.id) : handleBuy(it.id),
+										className: `pixel-btn min-h-[34px] font-pixel text-[10px] cursor-pointer ${equipped ? "mp-btn-teal" : owned ? "mp-btn-dark" : "mp-btn-gold"}`,
+										children: equipped ? "EQUIPPED" : owned ? "EQUIP" : `${it.cost} COINS`
+									})
+								]
+							}, it.id);
+						}) }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 12, textAlign: "right" }, children:
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-dark min-h-[38px] px-4 font-pixel text-xs cursor-pointer", onClick: onClose, children: "CLOSE" })
+						})
+					]
+				}),
+				tab === "top" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { className: "mp-lb-table", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: "#" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: "PLAYER" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: "LV" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: "WINS" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", { children: "KILLS" })
+							] }) }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: leaderboard.length === 0
+								? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { colSpan: 5, style: { textAlign: "center", color: "#9fb0c4" }, children: "No ranked players yet." }) })
+								: leaderboard.map((row, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: idx + 1 }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: row.username }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: row.level }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: row.wins }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { children: row.kills })
+								] }, row.username))
+							})
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { marginTop: 12, textAlign: "right" }, children:
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-dark min-h-[38px] px-4 font-pixel text-xs cursor-pointer", onClick: onClose, children: "CLOSE" })
+						})
+					]
+				})
+			]
+		})
+	});
+};
+var QueueModal = ({ defaultNick, queued, queueStatus, error, onJoinQueue, onCancelQueue }) => {
+	const [nickname, setNickname] = (0, import_react.useState)(defaultNick || "");
+	const [localErr, setLocalErr] = (0, import_react.useState)(null);
+	const submit = (e) => {
+		e.preventDefault();
+		const clean = nickname.trim().slice(0, 16);
+		if (!clean) { setLocalErr("Enter a nickname."); return; }
+		try { window.sessionStorage.setItem("zsln_nick", clean); } catch {}
+		setLocalErr(null);
+		onJoinQueue(clean);
+	};
+	const shownErr = localErr || error;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "mp-overlay",
+		role: "dialog",
+		"aria-modal": "true",
+		"data-testid": "queue-modal",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "pixel-panel mp-panel",
+			style: { textAlign: "center" },
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { className: "mp-heading", children: "100P MATCHMAKING" }),
+				!queued && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: submit,
+					style: { textAlign: "left" },
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: "Join the matchmaking queue for up to 100 players. Last survivor wins." }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-field", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "mp-label", htmlFor: "br-nick-input", children: "NICKNAME" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: "br-nick-input", className: "mp-input", value: nickname, maxLength: 16, autoFocus: true, onChange: (e) => { setLocalErr(null); setNickname(e.target.value.slice(0, 16)); }, placeholder: "Enter nickname" })
+						] }),
+						shownErr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-error", role: "alert", children: shownErr }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "submit", "data-testid": "queue-join-btn", className: "pixel-btn mp-btn-gold mp-grow min-h-[44px] font-pixel text-xs cursor-pointer", children: "FIND MATCH" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: onCancelQueue, className: "pixel-btn mp-btn-dark min-h-[44px] px-4 font-pixel text-xs cursor-pointer", children: "BACK" })
+						] })
+					]
+				}),
+				queued && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-queue-count", children: [queueStatus.count, " / ", queueStatus.maxPlayers] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: queueStatus.countdownSec > 0 ? `Match starting in ${queueStatus.countdownSec}s...` : `Waiting for players (${queueStatus.minPlayers}+ to start countdown)` }),
+						shownErr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-error", role: "alert", children: shownErr }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: onCancelQueue, className: "pixel-btn mp-btn-dark min-h-[42px] px-6 font-pixel text-xs cursor-pointer", children: "CANCEL" })
+					]
+				})
+			]
+		})
+	});
+};
+var BrHud = ({ snapshot, myPlayerId, pingMs, audioMuted, isTouchMode, onToggleMute, onToggleTouch, onSelectWeapon, onLeave }) => {
+	const me = snapshot ? snapshot.me : { hp: 100, maxHp: 100, alive: true, kills: 0, damageDealt: 0, activeWeapon: "pistol" };
+	const mePos = snapshot ? snapshot.players.find((p) => p.id === myPlayerId) : null;
+	const pct = Math.max(0, Math.min(100, (me.hp / Math.max(1, me.maxHp)) * 100));
+	const aw = snapshot ? snapshot.arenaW || BR_ARENA_WIDTH : BR_ARENA_WIDTH;
+	const ah = snapshot ? snapshot.arenaH || BR_ARENA_HEIGHT : BR_ARENA_HEIGHT;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "mp-duel-hud",
+		"data-testid": "br-hud",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mp-br-topbar",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "mp-br-left",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-card", style: { borderTop: "3px solid #67c8c0" }, children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-card-head", children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "mp-duel-pname", children: me.alive ? "HP" : "SPECTATING" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "mp-duel-hpnum", children: [me.hp, "/", me.maxHp] })
+								] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-duel-hpbar", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-duel-hpfill", style: { width: `${pct}%`, backgroundColor: pct <= 30 ? "#ff4444" : "#67c8c0" } }) })
+							] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-br-pills", children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "mp-pill", style: { color: "#ffd166" }, children: ["ALIVE ", snapshot ? snapshot.aliveCount : 0, "/", snapshot ? snapshot.totalPlayers : 0] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "mp-pill", children: ["K ", me.kills] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "mp-pill", children: ["DMG ", me.damageDealt] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "mp-pill", style: { color: pingMs > 150 ? "#ff8a5b" : "#67c8c0" }, children: [pingMs, "ms"] })
+							] })
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "mp-duel-right",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+								className: "mp-minimap-wrap",
+								viewBox: `0 0 ${aw} ${ah}`,
+								"aria-label": "Safe zone minimap",
+								children: [
+									snapshot && snapshot.zone && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: snapshot.zone.cx, cy: snapshot.zone.cy, r: snapshot.zone.r, fill: "rgba(56,248,255,0.08)", stroke: "#38f8ff", strokeWidth: 45 }),
+									snapshot && (snapshot.radar || []).map((pt, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: pt[0], cy: pt[1], r: 70, fill: "#ff5c5c" }, i)),
+									mePos && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: mePos.x, cy: mePos.y, r: 95, fill: "#ffd166" })
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-actions", children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", tabIndex: -1, onClick: (e) => { e.currentTarget.blur(); onToggleTouch(); }, className: "pixel-btn mp-icon-btn", children: isTouchMode ? "PAD" : "PAD+" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", tabIndex: -1, onClick: (e) => { e.currentTarget.blur(); onToggleMute(); }, className: "pixel-btn mp-icon-btn", children: audioMuted ? "OFF" : "SFX" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", tabIndex: -1, onClick: (e) => { e.currentTarget.blur(); onLeave(); }, className: "pixel-btn mp-icon-btn", children: "LEAVE" })
+							] })
+						]
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "mp-duel-weapons-wrap",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "mp-duel-weapons-bar",
+					role: "group",
+					"aria-label": "Weapons",
+					children: WEAPON_ORDER.map((wid) => {
+						const spec = WEAPONS[wid];
+						const active = me.activeWeapon === wid;
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onClick: (e) => { e.currentTarget.blur(); onSelectWeapon(wid); },
+							className: `pixel-btn min-h-[38px] px-1.5 sm:px-2.5 py-1 flex flex-col items-start justify-center cursor-pointer whitespace-nowrap ${active ? "bg-[#253142] border-[#ffd166] text-[#eef2f6]" : "bg-[#141a24]/95 border-[#384457] text-[#c3d0e0]"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "flex items-center gap-1 text-[9px] font-mono-num", children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: active ? "text-[#ffd166] font-bold" : "text-[#8ea1b8]", children: ["[", spec.keyHint, "]"] }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "font-pixel text-[9px]", children: spec.id.toUpperCase() })
+								] })
+							]
+						}, wid);
+					})
+				})
+			})
+		]
+	});
+};
+var BrResultModal = ({ result, myPlayerId, onPlayAgain, onLeave }) => {
+	const won = result.winnerId && result.winnerId === myPlayerId;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "mp-overlay",
+		role: "dialog",
+		"aria-modal": "true",
+		"data-testid": "br-result-modal",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "pixel-panel mp-panel",
+			style: { textAlign: "center" },
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { className: "mp-heading", style: { color: won ? "#4ade80" : "#ffd166", fontSize: 22 }, children: won ? "#1 VICTORY!" : `RANK #${result.myPlacement} / ${result.totalPlayers}` }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: result.winnerName ? `Winner: ${result.winnerName}` : "Draw match" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-stats-grid", children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "KILLS" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: result.myKills })] }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "DAMAGE" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", children: result.myDamage })] }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-mini-stat", children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-label", children: "REWARD" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-mini-stat-val", style: { fontSize: 11, color: "#ffd166" }, children: result.rewards ? `+${result.rewards.xp}XP +${result.rewards.coins}$` : "GUEST" })] })
+				] }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-row", children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-gold mp-grow min-h-[42px] font-pixel text-xs cursor-pointer", onClick: onPlayAgain, children: "FIND MATCH" }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "pixel-btn mp-btn-dark mp-grow min-h-[42px] font-pixel text-xs cursor-pointer", onClick: onLeave, children: "MAIN MENU" })
+				] })
+			]
+		})
+	});
+};
 // src/App.tsx
 /**
 * @license
@@ -16922,6 +17394,9 @@ function App() {
 	const modalOpenRef = (0, import_react.useRef)(false);
 	const myPlayerIdRef = (0, import_react.useRef)(null);
 	const chatOpenRef = (0, import_react.useRef)(false);
+	const authTokenRef = (0, import_react.useRef)("");
+	const pingTimerRef = (0, import_react.useRef)(null);
+	const warnTimerRef = (0, import_react.useRef)(null);
 
 	const [hud, setHud] = (0, import_react.useState)(INITIAL_HUD);
 	const [savedStats, setSavedStats] = (0, import_react.useState)(() => loadSavedStats());
@@ -16933,7 +17408,14 @@ function App() {
 	const [isMobilePortrait, setIsMobilePortrait] = (0, import_react.useState)(() => detectMobilePortrait());
 	const [portraitDismissed, setPortraitDismissed] = (0, import_react.useState)(false);
 
-	// Multiplayer state
+	// Account & Database state
+	const [authToken, setAuthToken] = (0, import_react.useState)(() => {
+		try { return window.localStorage.getItem("zsln_auth_token") || ""; } catch { return ""; }
+	});
+	const [profile, setProfile] = (0, import_react.useState)(null);
+	const [showAccountModal, setShowAccountModal] = (0, import_react.useState)(false);
+
+	// Multiplayer state ("none" | "room_modal" | "lobby" | "duel" | "queue_modal" | "br")
 	const [mpView, setMpView] = (0, import_react.useState)(() => getInviteRoomFromUrl() ? "room_modal" : "none");
 	const [inviteCode, setInviteCode] = (0, import_react.useState)(() => getInviteRoomFromUrl());
 	const [mpError, setMpError] = (0, import_react.useState)(null);
@@ -16948,9 +17430,32 @@ function App() {
 	const [chatOpen, setChatOpen] = (0, import_react.useState)(() => !detectTouchCapableViewport());
 	const [unreadCount, setUnreadCount] = (0, import_react.useState)(0);
 
-	modalOpenRef.current = mpView === "room_modal" || mpView === "lobby";
+	// 100P Matchmaking / Battle Royale state
+	const [inQueue, setInQueue] = (0, import_react.useState)(false);
+	const [queueStatus, setQueueStatus] = (0, import_react.useState)({ count: 0, maxPlayers: 100, minPlayers: 2, countdownSec: 0 });
+	const [brSnapshot, setBrSnapshot] = (0, import_react.useState)(null);
+	const [brResult, setBrResult] = (0, import_react.useState)(null);
+	const [pingMs, setPingMs] = (0, import_react.useState)(0);
+	const [acWarning, setAcWarning] = (0, import_react.useState)(null);
+
+	modalOpenRef.current = showAccountModal || mpView === "room_modal" || mpView === "lobby" || mpView === "queue_modal";
 	myPlayerIdRef.current = myPlayerId;
 	chatOpenRef.current = chatOpen;
+	authTokenRef.current = authToken;
+
+	(0, import_react.useEffect)(() => {
+		if (!authToken) { setProfile(null); return; }
+		fetch("/api/me", { headers: { Authorization: `Bearer ${authToken}` } })
+			.then((r) => r.ok ? r.json() : null)
+			.then((data) => {
+				if (data && data.profile) setProfile(data.profile);
+				else {
+					setAuthToken("");
+					try { window.localStorage.removeItem("zsln_auth_token"); } catch {}
+				}
+			})
+			.catch(() => {});
+	}, [authToken]);
 
 	const sendWs = (0, import_react.useCallback)((payload) => {
 		const ws = wsRef.current;
@@ -16961,18 +17466,33 @@ function App() {
 		return false;
 	}, []);
 
+	const stopPing = (0, import_react.useCallback)(() => {
+		if (pingTimerRef.current !== null) {
+			window.clearInterval(pingTimerRef.current);
+			pingTimerRef.current = null;
+		}
+	}, []);
+
 	const disconnectWs = (0, import_react.useCallback)(() => {
+		stopPing();
 		const ws = wsRef.current;
 		wsRef.current = null;
 		if (ws) {
 			try { ws.onclose = null; ws.close(); } catch {}
 		}
+	}, [stopPing]);
+
+	const showAntiCheatWarning = (0, import_react.useCallback)((msg) => {
+		setAcWarning(msg);
+		if (warnTimerRef.current !== null) window.clearTimeout(warnTimerRef.current);
+		warnTimerRef.current = window.setTimeout(() => setAcWarning(null), 4000);
 	}, []);
 
 	const connectAndSend = (0, import_react.useCallback)((firstPayload) => {
 		setMpError(null);
 		const existing = wsRef.current;
 		if (existing && existing.readyState === WebSocket.OPEN) {
+			if (authTokenRef.current) existing.send(JSON.stringify({ type: "auth", token: authTokenRef.current }));
 			existing.send(JSON.stringify(firstPayload));
 			return;
 		}
@@ -16982,14 +17502,21 @@ function App() {
 		wsRef.current = ws;
 		ws.onopen = () => {
 			setMpBusy(false);
+			if (authTokenRef.current) ws.send(JSON.stringify({ type: "auth", token: authTokenRef.current }));
 			ws.send(JSON.stringify(firstPayload));
+			stopPing();
+			pingTimerRef.current = window.setInterval(() => {
+				if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+			}, 3000);
 		};
 		ws.onerror = () => {
 			setMpBusy(false);
 			setMpError("Unable to connect to the multiplayer server.");
 		};
 		ws.onclose = () => {
+			stopPing();
 			setMpBusy(false);
+			setInQueue(false);
 			if (wsRef.current === ws) {
 				wsRef.current = null;
 				setMpError("Connection lost.");
@@ -17002,6 +17529,18 @@ function App() {
 			if (msg.type === "welcome") {
 				myPlayerIdRef.current = msg.playerId;
 				setMyPlayerId(msg.playerId);
+			} else if (msg.type === "pong") {
+				if (typeof msg.ts === "number") setPingMs(Math.max(1, Date.now() - msg.ts));
+			} else if (msg.type === "auth_result") {
+				if (msg.ok && msg.profile) setProfile(msg.profile);
+			} else if (msg.type === "anti_cheat_warning") {
+				showAntiCheatWarning(`ANTI-CHEAT WARNING: ${msg.reason} (${msg.strikes})`);
+			} else if (msg.type === "anti_cheat_kick") {
+				setMpError(`Removed by anti-cheat: ${msg.reason}`);
+				setInQueue(false);
+				engineRef.current?.exitDuelMode();
+				setMpView("none");
+				showAntiCheatWarning(`Kicked by anti-cheat: ${msg.reason}`);
 			} else if (msg.type === "error") {
 				setMpError(msg.message || "Request failed.");
 				setMpBusy(false);
@@ -17053,11 +17592,43 @@ function App() {
 				setRematchReadyIds([]);
 				if (msg.snapshot) setDuelSnapshot(msg.snapshot);
 				engineRef.current?.endDuelMatch(msg.snapshot);
+				if (authTokenRef.current) {
+					fetch("/api/me", { headers: { Authorization: `Bearer ${authTokenRef.current}` } })
+						.then((r) => r.ok ? r.json() : null)
+						.then((d) => { if (d && d.profile) setProfile(d.profile); })
+						.catch(() => {});
+				}
 			} else if (msg.type === "rematch_status") {
 				setRematchReadyIds(msg.readyIds || []);
+			} else if (msg.type === "queue_status") {
+				setInQueue(true);
+				setQueueStatus({ count: msg.count, maxPlayers: msg.maxPlayers, minPlayers: msg.minPlayers, countdownSec: msg.countdownSec });
+			} else if (msg.type === "queue_left") {
+				setInQueue(false);
+			} else if (msg.type === "br_start") {
+				setInQueue(false);
+				setBrResult(null);
+				setBrSnapshot(msg.snapshot || null);
+				setMpError(null);
+				setMpView("br");
+				if (detectTouchCapableViewport()) requestLandscapeFullscreen();
+				engineRef.current?.enterBrMode(
+					myPlayerIdRef.current,
+					msg.snapshot,
+					msg.arenaW,
+					msg.arenaH,
+					(inputPayload) => sendWs(inputPayload)
+				);
+			} else if (msg.type === "br_snapshot") {
+				setBrSnapshot(msg.snapshot);
+				engineRef.current?.applyDuelSnapshot(msg.snapshot);
+			} else if (msg.type === "br_end") {
+				setBrResult(msg.result);
+				if (msg.result && msg.result.profile) setProfile(msg.result.profile);
+				engineRef.current?.endDuelMatch(null);
 			}
 		};
-	}, [disconnectWs, sendWs]);
+	}, [disconnectWs, sendWs, showAntiCheatWarning, stopPing]);
 
 	(0, import_react.useEffect)(() => {
 		const canvas = canvasRef.current;
@@ -17069,6 +17640,16 @@ function App() {
 			onRunSummary: (summary) => {
 				setRunSummary(summary);
 				setSavedStats(engine.getSavedStats());
+				if (authTokenRef.current) {
+					fetch("/api/progress/solo", {
+						method: "POST",
+						headers: { "Content-Type": "application/json", Authorization: `Bearer ${authTokenRef.current}` },
+						body: JSON.stringify({ score: summary.score, wave: summary.wave, elapsedSec: summary.elapsedSec })
+					})
+						.then((r) => r.ok ? r.json() : null)
+						.then((d) => { if (d && d.profile) setProfile(d.profile); })
+						.catch(() => {});
+				}
 			},
 			onAudioStateChange: (sfx, music) => {
 				setSfxEnabled(sfx);
@@ -17091,14 +17672,12 @@ function App() {
 		const onFirstTouch = () => setIsTouchViewport(true);
 		window.addEventListener("resize", onResize);
 		window.addEventListener("orientationchange", onResize);
-		window.addEventListener("touchstart", onFirstTouch, {
-			passive: true,
-			once: true
-		});
+		window.addEventListener("touchstart", onFirstTouch, { passive: true, once: true });
 		return () => {
 			window.removeEventListener("resize", onResize);
 			window.removeEventListener("orientationchange", onResize);
 			window.removeEventListener("touchstart", onFirstTouch);
+			if (warnTimerRef.current !== null) window.clearTimeout(warnTimerRef.current);
 			disconnectWs();
 			engine.dispose();
 			engineRef.current = null;
@@ -17106,11 +17685,26 @@ function App() {
 	}, [disconnectWs, sendWs]);
 
 	(0, import_react.useEffect)(() => {
-		if (mpView === "none" && isMobilePortrait && !portraitDismissed && hud.phase === "playing") {
+		if (mpView === "none" && !showAccountModal && isMobilePortrait && !portraitDismissed && hud.phase === "playing") {
 			engineRef.current?.pauseGame("pause");
 		}
-	}, [mpView, isMobilePortrait, portraitDismissed, hud.phase]);
+	}, [mpView, showAccountModal, isMobilePortrait, portraitDismissed, hud.phase]);
 
+	const handleAuth = (0, import_react.useCallback)((token, nextProfile) => {
+		authTokenRef.current = token;
+		setAuthToken(token);
+		setProfile(nextProfile);
+		try { window.localStorage.setItem("zsln_auth_token", token); } catch {}
+	}, []);
+	const handleLogout = (0, import_react.useCallback)(() => {
+		if (authTokenRef.current) {
+			fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${authTokenRef.current}` } }).catch(() => {});
+		}
+		authTokenRef.current = "";
+		setAuthToken("");
+		setProfile(null);
+		try { window.localStorage.removeItem("zsln_auth_token"); } catch {}
+	}, []);
 	const handleStart = (0, import_react.useCallback)(() => {
 		setRunSummary(null);
 		if (detectTouchCapableViewport()) requestLandscapeFullscreen();
@@ -17121,6 +17715,20 @@ function App() {
 		setInviteCode("");
 		setMpView("room_modal");
 	}, []);
+	const handleOpenQueue = (0, import_react.useCallback)(() => {
+		setMpError(null);
+		setInQueue(false);
+		setMpView("queue_modal");
+	}, []);
+	const handleJoinQueue = (0, import_react.useCallback)((nickname) => {
+		connectAndSend({ type: "queue_join", nickname });
+	}, [connectAndSend]);
+	const handleCancelQueue = (0, import_react.useCallback)(() => {
+		sendWs({ type: "queue_leave" });
+		setInQueue(false);
+		setMpError(null);
+		setMpView("none");
+	}, [sendWs]);
 	const handleCreateRoom = (0, import_react.useCallback)((nickname) => {
 		connectAndSend({ type: "create_room", nickname });
 	}, [connectAndSend]);
@@ -17132,6 +17740,7 @@ function App() {
 		disconnectWs();
 		clearInviteRoomFromUrl();
 		setMpView("none");
+		setInQueue(false);
 		setMpError(null);
 		setMpBusy(false);
 		setRoomCode("");
@@ -17139,6 +17748,8 @@ function App() {
 		setChatMessages([]);
 		setDuelSnapshot(null);
 		setDuelResult(null);
+		setBrSnapshot(null);
+		setBrResult(null);
 		setRematchReadyIds([]);
 		setUnreadCount(0);
 		engineRef.current?.exitDuelMode();
@@ -17149,21 +17760,19 @@ function App() {
 		setMpError(null);
 		setMpView("none");
 	}, []);
-	const handleToggleReady = (0, import_react.useCallback)((ready) => {
-		sendWs({ type: "ready", ready });
-	}, [sendWs]);
-	const handleStartDuel = (0, import_react.useCallback)(() => {
-		sendWs({ type: "start" });
-	}, [sendWs]);
-	const handleSendChat = (0, import_react.useCallback)((text) => {
-		sendWs({ type: "chat", text });
-	}, [sendWs]);
-	const handleDuelWeapon = (0, import_react.useCallback)((weaponId) => {
-		sendWs({ type: "weapon", weaponId });
-	}, [sendWs]);
-	const handleRematch = (0, import_react.useCallback)(() => {
-		sendWs({ type: "rematch" });
-	}, [sendWs]);
+	const handleToggleReady = (0, import_react.useCallback)((ready) => { sendWs({ type: "ready", ready }); }, [sendWs]);
+	const handleStartDuel = (0, import_react.useCallback)(() => { sendWs({ type: "start" }); }, [sendWs]);
+	const handleSendChat = (0, import_react.useCallback)((text) => { sendWs({ type: "chat", text }); }, [sendWs]);
+	const handleDuelWeapon = (0, import_react.useCallback)((weaponId) => { sendWs({ type: "weapon", weaponId }); }, [sendWs]);
+	const handleRematch = (0, import_react.useCallback)(() => { sendWs({ type: "rematch" }); }, [sendWs]);
+	const handleBrPlayAgain = (0, import_react.useCallback)(() => {
+		const nick = (profile && profile.username) || (() => { try { return window.sessionStorage.getItem("zsln_nick") || "Player"; } catch { return "Player"; } })();
+		engineRef.current?.exitDuelMode();
+		setBrResult(null);
+		setBrSnapshot(null);
+		setMpView("queue_modal");
+		connectAndSend({ type: "queue_join", nickname: nick });
+	}, [connectAndSend, profile]);
 	const handleToggleChat = (0, import_react.useCallback)(() => {
 		setChatOpen((prev) => {
 			const next = !prev;
@@ -17173,69 +17782,42 @@ function App() {
 			return next;
 		});
 	}, []);
-	const handleChatFocusChange = (0, import_react.useCallback)((focused) => {
-		engineRef.current?.setChatFocused(focused);
-	}, []);
-	const handleEnterLandscape = (0, import_react.useCallback)(() => {
-		requestLandscapeFullscreen();
-	}, []);
-	const handleResume = (0, import_react.useCallback)(() => {
-		engineRef.current?.resumeGame();
-	}, []);
-	const handleOpenPause = (0, import_react.useCallback)(() => {
-		engineRef.current?.pauseGame("pause");
-	}, []);
-	const handleOpenArmory = (0, import_react.useCallback)(() => {
-		engineRef.current?.pauseGame("armory");
-	}, []);
+	const handleChatFocusChange = (0, import_react.useCallback)((focused) => { engineRef.current?.setChatFocused(focused); }, []);
+	const handleEnterLandscape = (0, import_react.useCallback)(() => { requestLandscapeFullscreen(); }, []);
+	const handleResume = (0, import_react.useCallback)(() => { engineRef.current?.resumeGame(); }, []);
+	const handleOpenPause = (0, import_react.useCallback)(() => { engineRef.current?.pauseGame("pause"); }, []);
+	const handleOpenArmory = (0, import_react.useCallback)(() => { engineRef.current?.pauseGame("armory"); }, []);
 	const handleMainMenu = (0, import_react.useCallback)(() => {
 		setRunSummary(null);
 		const engine = engineRef.current;
-		if (engine) {
-			engine.returnToTitle();
-			setSavedStats(engine.getSavedStats());
-		}
+		if (engine) { engine.returnToTitle(); setSavedStats(engine.getSavedStats()); }
 	}, []);
-	const handleSelectWeapon = (0, import_react.useCallback)((id) => {
-		engineRef.current?.selectWeapon(id);
-	}, []);
-	const handleBuyOrSelectWeapon = (0, import_react.useCallback)((id) => {
-		engineRef.current?.buyOrSelectWeapon(id);
-	}, []);
-	const handleBuyUpgrade = (0, import_react.useCallback)((key) => {
-		engineRef.current?.buyUpgrade(key);
-	}, []);
-	const handleToggleSfx = (0, import_react.useCallback)(() => {
-		engineRef.current?.setSfxEnabled(!sfxEnabled);
-	}, [sfxEnabled]);
-	const handleToggleMusic = (0, import_react.useCallback)(() => {
-		engineRef.current?.setMusicEnabled(!musicEnabled);
-	}, [musicEnabled]);
-	const handleToggleMute = (0, import_react.useCallback)(() => {
-		engineRef.current?.toggleAllAudio();
-	}, []);
+	const handleSelectWeapon = (0, import_react.useCallback)((id) => { engineRef.current?.selectWeapon(id); }, []);
+	const handleBuyOrSelectWeapon = (0, import_react.useCallback)((id) => { engineRef.current?.buyOrSelectWeapon(id); }, []);
+	const handleBuyUpgrade = (0, import_react.useCallback)((key) => { engineRef.current?.buyUpgrade(key); }, []);
+	const handleToggleSfx = (0, import_react.useCallback)(() => { engineRef.current?.setSfxEnabled(!sfxEnabled); }, [sfxEnabled]);
+	const handleToggleMusic = (0, import_react.useCallback)(() => { engineRef.current?.setMusicEnabled(!musicEnabled); }, [musicEnabled]);
+	const handleToggleMute = (0, import_react.useCallback)(() => { engineRef.current?.toggleAllAudio(); }, []);
 	const handleToggleLike = (0, import_react.useCallback)(() => {
 		const engine = engineRef.current;
 		if (!engine) return;
 		setSavedStats(engine.toggleLike());
 	}, []);
-	const handleTouchMove = (0, import_react.useCallback)((nx, ny) => {
-		engineRef.current?.setTouchMove(nx, ny);
-	}, []);
-	const handleTouchAim = (0, import_react.useCallback)((nx, ny, firing) => {
-		engineRef.current?.setTouchAim(nx, ny, firing);
-	}, []);
-	const handleTouchAutoFire = (0, import_react.useCallback)((firing) => {
-		engineRef.current?.setTouchAutoFire(firing);
-	}, []);
+	const handleTouchMove = (0, import_react.useCallback)((nx, ny) => { engineRef.current?.setTouchMove(nx, ny); }, []);
+	const handleTouchAim = (0, import_react.useCallback)((nx, ny, firing) => { engineRef.current?.setTouchAim(nx, ny, firing); }, []);
+	const handleTouchAutoFire = (0, import_react.useCallback)((firing) => { engineRef.current?.setTouchAutoFire(firing); }, []);
 
 	const inDuel = mpView === "duel";
-	const showTouchControls = (inDuel ? !duelResult : hud.phase === "playing" && mpView === "none") && (isTouchViewport || touchControlsForced);
+	const inBr = mpView === "br";
+	const showTouchControls = (inDuel ? !duelResult : inBr ? !brResult : hud.phase === "playing" && mpView === "none") && (isTouchViewport || touchControlsForced);
 	const audioMuted = !sfxEnabled && !musicEnabled;
 	const myDuelPlayer = duelSnapshot ? duelSnapshot.players.find((p) => p.id === myPlayerId) : null;
 	const lowHpDanger = inDuel
 		? Boolean(myDuelPlayer && myDuelPlayer.hp > 0 && myDuelPlayer.hp / Math.max(1, myDuelPlayer.maxHp) <= 0.35)
-		: hud.phase === "playing" && hud.hp > 0 && hud.hp / Math.max(1, hud.maxHp) <= 0.35;
+		: inBr
+			? Boolean(brSnapshot && brSnapshot.me && brSnapshot.me.hp > 0 && brSnapshot.me.hp / Math.max(1, brSnapshot.me.maxHp) <= 0.35)
+			: hud.phase === "playing" && hud.hp > 0 && hud.hp / Math.max(1, hud.maxHp) <= 0.35;
+	const defaultNick = (profile && profile.username) || (() => { try { return window.sessionStorage.getItem("zsln_nick") || ""; } catch { return ""; } })();
 
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
 		className: "relative w-screen h-screen overflow-hidden bg-[#090c10]",
@@ -17252,12 +17834,16 @@ function App() {
 					style: { background: lowHpDanger ? "radial-gradient(circle at center, rgba(0,0,0,0) 48%, rgba(160,20,26,0.58) 100%)" : "radial-gradient(circle at center, rgba(0,0,0,0) 52%, rgba(6,9,14,0.52) 100%)" }
 				})]
 			}),
-			mpView === "none" && hud.phase === "title" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TitleScreen, {
+			acWarning && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-ac-toast", role: "alert", children: acWarning }),
+			mpView === "none" && !showAccountModal && hud.phase === "title" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TitleScreen, {
 				savedStats,
 				sfxEnabled,
 				musicEnabled,
+				profile,
 				onStart: handleStart,
 				onCreateRoom: handleOpenCreateRoom,
+				onFindMatch: handleOpenQueue,
+				onOpenAccount: () => setShowAccountModal(true),
 				onToggleSfx: handleToggleSfx,
 				onToggleMusic: handleToggleMusic,
 				onToggleLike: handleToggleLike
@@ -17279,6 +17865,17 @@ function App() {
 				chatOpen,
 				unreadCount,
 				onToggleChat: handleToggleChat,
+				onToggleMute: handleToggleMute,
+				onToggleTouch: () => setTouchControlsForced((prev) => !prev),
+				onSelectWeapon: handleDuelWeapon,
+				onLeave: handleLeaveRoom
+			}),
+			inBr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrHud, {
+				snapshot: brSnapshot,
+				myPlayerId,
+				pingMs,
+				audioMuted,
+				isTouchMode: showTouchControls,
 				onToggleMute: handleToggleMute,
 				onToggleTouch: () => setTouchControlsForced((prev) => !prev),
 				onSelectWeapon: handleDuelWeapon,
@@ -17322,6 +17919,22 @@ function App() {
 				onMainMenu: handleMainMenu,
 				onToggleLike: handleToggleLike
 			}),
+			showAccountModal && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AccountModal, {
+				profile,
+				authToken,
+				onAuth: handleAuth,
+				onLogout: handleLogout,
+				onProfileUpdate: setProfile,
+				onClose: () => setShowAccountModal(false)
+			}),
+			mpView === "queue_modal" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(QueueModal, {
+				defaultNick,
+				queued: inQueue,
+				queueStatus,
+				error: mpError,
+				onJoinQueue: handleJoinQueue,
+				onCancelQueue: handleCancelQueue
+			}),
 			mpView === "room_modal" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RoomModal, {
 				initialMode: inviteCode ? "join" : "create",
 				inviteCode,
@@ -17350,18 +17963,19 @@ function App() {
 				onRematch: handleRematch,
 				onLeave: handleLeaveRoom
 			}),
-			inDuel && !duelResult && mpError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			inBr && brResult && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrResultModal, {
+				result: brResult,
+				myPlayerId,
+				onPlayAgain: handleBrPlayAgain,
+				onLeave: handleLeaveRoom
+			}),
+			(inDuel || inBr) && !(duelResult || brResult) && mpError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "pixel-panel mp-duel-error-banner",
 				role: "alert",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-heading", style: { fontSize: 15, color: "#ff5c5c" }, children: "DISCONNECTED" }),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "mp-subtitle", children: mpError }),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: handleLeaveRoom,
-						className: "pixel-btn pixel-btn-primary min-h-[42px] px-5 font-pixel text-xs cursor-pointer",
-						children: "MAIN MENU"
-					})
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: handleLeaveRoom, className: "pixel-btn pixel-btn-primary min-h-[42px] px-5 font-pixel text-xs cursor-pointer", children: "MAIN MENU" })
 				]
 			}),
 			mpView === "none" && isMobilePortrait && !portraitDismissed && hud.phase === "playing" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LandscapeGuard, {
