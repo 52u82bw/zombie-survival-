@@ -1,0 +1,23 @@
+{
+  "name": "zombie-survival-",
+  "version": "1.0.0",
+  "description": "game making with android 14 mobile 📱",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/52u82bw/zombie-survival-.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/52u82bw/zombie-survival-/issues"
+  },
+  "homepage": "https://github.com/52u82bw/zombie-survival-#readme",
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}
