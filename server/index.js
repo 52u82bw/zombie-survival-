@@ -54,10 +54,13 @@ function sendJson(ws, obj) {
 	}
 }
 
-function respondJson(res, status, obj) {
+const ITCH_FRAME_ANCESTORS = "frame-ancestors 'self' https://itch.io https://*.itch.io https://itch.zone https://*.itch.zone";
+
+function respondJson(res, status, obj, extraHeaders = {}) {
 	res.writeHead(status, {
 		"Content-Type": "application/json; charset=utf-8",
-		"X-Content-Type-Options": "nosniff"
+		"X-Content-Type-Options": "nosniff",
+		...extraHeaders
 	});
 	res.end(JSON.stringify(obj));
 }
@@ -201,20 +204,34 @@ function createGameServer(options = {}) {
 			return;
 		}
 
-		if (method !== "GET" && method !== "HEAD") {
-			res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
-			res.end("Method Not Allowed");
-			return;
-		}
-
 		if (pathname === "/health") {
+			const corsHeaders = {
+				"Access-Control-Allow-Origin": "*",
+				"Access-Control-Allow-Methods": "GET, HEAD, OPTIONS"
+			};
+			if (method === "OPTIONS") {
+				res.writeHead(204, corsHeaders);
+				res.end();
+				return;
+			}
+			if (method !== "GET" && method !== "HEAD") {
+				res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+				res.end("Method Not Allowed");
+				return;
+			}
 			return respondJson(res, 200, {
 				ok: true,
 				rooms: rooms.size,
 				players: clients.size,
 				matchmaking: matchmaker.getStatus(),
 				antiCheatFlags: antiCheat.totalFlags
-			});
+			}, corsHeaders);
+		}
+
+		if (method !== "GET" && method !== "HEAD") {
+			res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+			res.end("Method Not Allowed");
+			return;
 		}
 
 		if (pathname === "/favicon.ico") {
@@ -242,6 +259,7 @@ function createGameServer(options = {}) {
 			res.writeHead(200, {
 				"Content-Type": contentType,
 				"X-Content-Type-Options": "nosniff",
+				"Content-Security-Policy": ITCH_FRAME_ANCESTORS,
 				"Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=300"
 			});
 			if (method === "HEAD") {

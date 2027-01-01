@@ -80,6 +80,13 @@ describe("Static server, cheat-free bundle, and solo preservation", () => {
 		try {
 			const root = await fetch(`${base}/`);
 			assert.equal(root.status, 200);
+			const csp = root.headers.get("content-security-policy") || "";
+			assert.match(csp, /frame-ancestors/);
+			assert.match(csp, /https:\/\/itch\.io/);
+			assert.match(csp, /https:\/\/\*\.itch\.io/);
+			assert.match(csp, /https:\/\/itch\.zone/);
+			assert.match(csp, /https:\/\/\*\.itch\.zone/);
+			assert.equal(root.headers.get("x-frame-options"), null);
 			const html = await root.text();
 			assert.match(html, /Zombie Survival: Last Night/);
 			assert.match(html, /multiplayer\.css/);
@@ -110,7 +117,12 @@ describe("Static server, cheat-free bundle, and solo preservation", () => {
 
 			const health = await fetch(`${base}/health`);
 			assert.equal(health.status, 200);
+			assert.equal(health.headers.get("access-control-allow-origin"), "*");
 			assert.equal((await health.json()).ok, true);
+
+			const healthOpt = await fetch(`${base}/health`, { method: "OPTIONS" });
+			assert.equal(healthOpt.status, 204);
+			assert.equal(healthOpt.headers.get("access-control-allow-origin"), "*");
 
 			const fav = await fetch(`${base}/favicon.ico`);
 			assert.equal(fav.status, 204);
@@ -120,6 +132,25 @@ describe("Static server, cheat-free bundle, and solo preservation", () => {
 		} finally {
 			await srv.close();
 		}
+	});
+});
+
+describe("itch.zip wrapper package", () => {
+	test("contains a single root index.html embedding the Render server", () => {
+		const { execFileSync } = require("node:child_process");
+		const path = require("node:path");
+		const zipPath = path.join(__dirname, "..", "itch.zip");
+		const entries = execFileSync("unzip", ["-Z1", zipPath], { encoding: "utf8" })
+			.trim()
+			.split("\n")
+			.filter(Boolean);
+		assert.deepEqual(entries, ["index.html"]);
+		const content = execFileSync("unzip", ["-p", zipPath, "index.html"], { encoding: "utf8" });
+		assert.match(content, /https:\/\/zombie-survival-2-or19\.onrender\.com/);
+		assert.match(content, /<iframe\b/);
+		assert.match(content, /Server is waking up, please wait/);
+		assert.match(content, /Open in new tab/);
+		assert.match(content, /target="_blank"/);
 	});
 });
 
