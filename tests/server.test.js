@@ -2,8 +2,6 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const { WebSocket } = require("ws");
 const { createGameServer } = require("../server/index");
 const { DuelRoom } = require("../server/duelRoom");
@@ -11,6 +9,7 @@ const {
 	ROOM_CODE_LENGTH,
 	ROOM_CODE_ALPHABET,
 	PLAYER_MAX_HP,
+	WEAPON_ORDER,
 	WEAPONS
 } = require("../shared/rules");
 
@@ -67,8 +66,8 @@ function createClient(url) {
 	});
 }
 
-describe("Static server and cheat-free bundle checks", () => {
-	test("serves game files, health endpoint, favicon 204, and blocks traversal", async () => {
+describe("Static server, cheat-free bundle, and solo preservation", () => {
+	test("serves game files, strips owner/mp-zombie code, preserves solo zombies, blocks traversal", async () => {
 		const srv = createGameServer();
 		const addr = await srv.listen(0, "127.0.0.1");
 		const base = `http://127.0.0.1:${addr.port}`;
@@ -93,9 +92,24 @@ describe("Static server and cheat-free bundle checks", () => {
 				"verifyOwnerPin",
 				"OWNER_START_COINS",
 				"ownerSkipWave",
-				"ownerTriggerOvercharge"
+				"ownerTriggerOvercharge",
+				"mpZombies",
+				"mpAcidPools",
+				"mpPickups",
+				"mpEnemyProjectiles"
 			]) {
 				assert.equal(jsText.includes(forbidden), false, `Found forbidden symbol: ${forbidden}`);
+			}
+
+			// Single-player mode still keeps zombies, waves, and Armory intact
+			for (const soloKeep of [
+				"ZOMBIE_SPECS",
+				"spawnZombie()",
+				"updateZombies(dt)",
+				"getWaveConfig(waveNumber)",
+				"ArmoryModal"
+			]) {
+				assert.equal(jsText.includes(soloKeep), true, `Missing solo symbol: ${soloKeep}`);
 			}
 
 			const health = await fetch(`${base}/health`);
@@ -114,8 +128,8 @@ describe("Static server and cheat-free bundle checks", () => {
 	});
 });
 
-describe("Authoritative DuelRoom unit simulation", () => {
-	test("enforces spawn invulnerability, PvP elimination, weapon purchases, and draw", () => {
+describe("Authoritative 1v1 PvP DuelRoom simulation (no zombies)", () => {
+	test("enforces spawn invulnerability, PvP elimination, all 7 weapons, splash damage, and draw", () => {
 		const msgs = { a: [], b: [] };
 		const room = new DuelRoom("ABC234", () => {}, { rng: () => 0.5 });
 		room.addPlayer("p1", "Alice", (raw) => msgs.a.push(JSON.parse(raw)));
@@ -134,6 +148,17 @@ describe("Authoritative DuelRoom unit simulation", () => {
 		const p2 = room.getPlayer("p2");
 		assert.equal(p1.hp, PLAYER_MAX_HP);
 		assert.equal(p2.hp, PLAYER_MAX_HP);
+		assert.deepEqual(p1.unlockedWeapons, WEAPON_ORDER);
+		assert.deepEqual(p2.unlockedWeapons, WEAPON_ORDER);
+
+		// Verify snapshot has zero zombie/wave/acid/pickup fields
+		const snap0 = room.buildSnapshot();
+		assert.equal("zombies" in snap0, false);
+		assert.equal("enemyProjectiles" in snap0, false);
+		assert.equal("acidPools" in snap0, false);
+		assert.equal("pickups" in snap0, false);
+		assert.equal("wave" in snap0, false);
+		assert.equal("zombiesRemaining" in snap0, false);
 
 		// Move players close facing each other and fire during spawnInvuln -> zero damage
 		p1.x = 600;
@@ -153,8 +178,9 @@ describe("Authoritative DuelRoom unit simulation", () => {
 		assert.equal(room.lastResult.reason, "eliminated");
 		assert.equal(p2.hp, 0);
 		assert.ok(p1.damageDealt >= PLAYER_MAX_HP);
+		assert.equal("wave" in room.lastResult, false);
 
-		// Test server-verified weapon buy on fresh room
+		// Test weapon switching across all 7 guns + rocket splash damage vs opponent only
 		const r2 = new DuelRoom("XYZ789", () => {}, { rng: () => 0.5 });
 		r2.addPlayer("p1", "Alice", () => {});
 		r2.addPlayer("p2", "Bob", () => {});
@@ -162,21 +188,31 @@ describe("Authoritative DuelRoom unit simulation", () => {
 		r2.setReady("p2", true);
 		r2.requestStart("p1");
 		const sp1 = r2.getPlayer("p1");
-		r2.selectOrBuyWeapon("p1", "rocket"); // 0 coins -> ignored
-		assert.equal(sp1.activeWeapon, "pistol");
-		sp1.coins = WEAPONS.shotgun.cost;
-		r2.selectOrBuyWeapon("p1", "shotgun");
-		assert.equal(sp1.activeWeapon, "shotgun");
-		assert.equal(sp1.coins, 0);
-
-		// Test draw when both hit 0 HP in the same tick
 		const sp2 = r2.getPlayer("p2");
+
+		for (const wid of WEAPON_ORDER) {
+			r2.selectWeapon("p1", wid);
+			assert.equal(sp1.activeWeapon, wid);
+		}
+		r2.selectWeapon("p1", "fake_gun");
+		assert.equal(sp1.activeWeapon, "rocket");
+
+		// Splash damage hits opponent near blast but never self
 		sp1.spawnInvuln = 0;
 		sp2.spawnInvuln = 0;
+		sp1.x = 600;
+		sp1.y = 600;
+		sp2.x = 650;
+		sp2.y = 600;
+		r2.detonateSplash(630, 600, WEAPONS.rocket.pvpSplashDamage, WEAPONS.rocket.splashRadius, "p1", null);
+		assert.equal(sp1.hp, PLAYER_MAX_HP);
+		assert.equal(sp2.hp, PLAYER_MAX_HP - WEAPONS.rocket.pvpSplashDamage);
+
+		// Test draw when both hit 0 HP in the same tick
 		sp1.hp = 10;
 		sp2.hp = 10;
-		r2.damagePlayer(sp1, 20, "zombie", null);
-		r2.damagePlayer(sp2, 20, "zombie", null);
+		r2.damagePlayer(sp1, 20, "p2");
+		r2.damagePlayer(sp2, 20, "p1");
 		r2.step(1 / 60);
 		assert.equal(r2.phase, "ended");
 		assert.equal(r2.lastResult.winnerId, null);
@@ -186,8 +222,8 @@ describe("Authoritative DuelRoom unit simulation", () => {
 		r2.dispose();
 	});
 
-	test("spawns zombies, tracks coins, and never lets spoofed input break bounds", () => {
-		const room = new DuelRoom("ZMB234", () => {}, { rng: () => 0.2 });
+	test("never spawns zombies and clamps spoofed input", () => {
+		const room = new DuelRoom("PVP234", () => {}, { rng: () => 0.2 });
 		room.addPlayer("p1", "Alice", () => {});
 		room.addPlayer("p2", "Bob", () => {});
 		room.setReady("p1", true);
@@ -195,19 +231,24 @@ describe("Authoritative DuelRoom unit simulation", () => {
 		room.requestStart("p1");
 
 		room.applyInput("p1", { moveX: 999, moveY: NaN, aim: Infinity, firing: false, hp: 99999, ownerMode: true });
-		for (let i = 0; i < 180; i++) room.step(1 / 60);
+		for (let i = 0; i < 600; i++) room.step(1 / 60);
 
 		const p1 = room.getPlayer("p1");
+		const p2 = room.getPlayer("p2");
 		assert.equal(p1.hp, PLAYER_MAX_HP);
+		assert.equal(p2.hp, PLAYER_MAX_HP);
 		assert.ok(p1.x >= 40 && p1.x <= 1560);
 		assert.ok(p1.y >= 40 && p1.y <= 1160);
-		assert.ok(room.zombies.length >= 1, "Server must spawn zombies automatically");
+		assert.equal(room.zombies, undefined);
+		const snap = room.buildSnapshot();
+		assert.equal(snap.players.length, 2);
+		assert.equal(snap.zombies, undefined);
 		room.dispose();
 	});
 });
 
-describe("WebSocket end-to-end 1v1 multiplayer flow", () => {
-	test("create room, join with nickname, enforce 2-player cap, chat, rate limit, spoof ignore, duel winner, disconnect win", async () => {
+describe("WebSocket end-to-end 1v1 PvP multiplayer flow", () => {
+	test("create room, join with nickname, enforce 2-player cap, chat, rate limit, spoof ignore, disconnect win", async () => {
 		const srv = createGameServer({ rng: () => 0.5 });
 		const addr = await srv.listen(0, "127.0.0.1");
 		const wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
@@ -267,11 +308,14 @@ describe("WebSocket end-to-end 1v1 multiplayer flow", () => {
 			const start2 = await c2.waitFor((m) => m.type === "match_start");
 			assert.equal(start1.snapshot.players.length, 2);
 			assert.equal(start2.snapshot.players.length, 2);
+			assert.equal(start1.snapshot.zombies, undefined);
 
-			// Receive live snapshot with zombies/players
+			// Receive live snapshot with PvP-only state
 			const snap = await c1.waitFor((m) => m.type === "snapshot");
 			assert.equal(snap.snapshot.players[0].hp, PLAYER_MAX_HP);
 			assert.equal(snap.snapshot.players[1].hp, PLAYER_MAX_HP);
+			assert.equal(snap.snapshot.zombies, undefined);
+			assert.equal(snap.snapshot.wave, undefined);
 
 			// Disconnect c2 mid-match -> c1 wins immediately by disconnect
 			await c2.close();

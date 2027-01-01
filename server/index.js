@@ -281,7 +281,7 @@ function createGameServer(options = {}) {
 				case "weapon": {
 					if (!state.roomCode) return;
 					const room = rooms.get(state.roomCode);
-					if (room) room.selectOrBuyWeapon(state.id, msg.weaponId);
+					if (room) room.selectWeapon(state.id, msg.weaponId);
 					break;
 				}
 				case "chat": {

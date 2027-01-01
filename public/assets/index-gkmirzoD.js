@@ -14088,11 +14088,7 @@ var ZombieSurvivalEngine = class {
 		this.mpPlayerId = null;
 		this.mpSnapshot = null;
 		this.mpPlayers = [];
-		this.mpZombies = [];
 		this.mpBullets = [];
-		this.mpEnemyProjectiles = [];
-		this.mpAcidPools = [];
-		this.mpPickups = [];
 		this.mpSendInput = null;
 		this.mpInputSeq = 0;
 		this.mpInputTimer = 0;
@@ -14656,11 +14652,7 @@ var ZombieSurvivalEngine = class {
 		this.mpInputTimer = 0;
 		this.mpLastSentFiring = false;
 		this.mpPlayers = [];
-		this.mpZombies = [];
 		this.mpBullets = [];
-		this.mpEnemyProjectiles = [];
-		this.mpAcidPools = [];
-		this.mpPickups = [];
 		this.phase = "playing";
 		this.modal = "none";
 		this.trauma = 0;
@@ -14691,18 +14683,7 @@ var ZombieSurvivalEngine = class {
 			}
 			return { ...p, rx: p.x, ry: p.y, raim: p.aim };
 		});
-		const prevZombies = new Map(this.mpZombies.map((z) => [z.id, z]));
-		this.mpZombies = (snap.zombies || []).map((z) => {
-			const prev = prevZombies.get(z.id);
-			if (prev && !snapImmediate && Math.hypot(z.x - prev.rx, z.y - prev.ry) < 120) {
-				return { ...z, rx: prev.rx, ry: prev.ry };
-			}
-			return { ...z, rx: z.x, ry: z.y };
-		});
 		this.mpBullets = snap.bullets || [];
-		this.mpEnemyProjectiles = snap.enemyProjectiles || [];
-		this.mpAcidPools = snap.acidPools || [];
-		this.mpPickups = snap.pickups || [];
 		if (Array.isArray(snap.events)) {
 			for (const ev of snap.events) this.handleDuelEvent(ev);
 		}
@@ -14729,45 +14710,14 @@ var ZombieSurvivalEngine = class {
 			} else {
 				this.sound.playHit();
 			}
-		} else if (ev.kind === "zombie_hit") {
-			this.spawnBurst(ev.x, ev.y, 5, ev.color || "#b91c1c", 110);
-			this.sound.playHit();
-		} else if (ev.kind === "zombie_kill") {
-			this.sound.playZombieKill();
-			this.spawnDecal(ev.x, ev.y + 4, ev.zombieKind === "brute" ? 18 : 11, ev.zombieKind === "spitter" ? "rgba(77, 124, 15, 0.36)" : "rgba(95, 16, 24, 0.42)", 18);
-			this.spawnBurst(ev.x, ev.y, ev.zombieKind === "brute" || ev.zombieKind === "exploder" ? 16 : 9, ev.zombieKind === "exploder" ? "#ff8a2b" : "#dc2626", 170);
-			if (ev.zombieKind === "exploder") {
-				this.spawnShockwave(ev.x, ev.y, 96, "#ff8a2b", 0.34);
-				this.spawnDecal(ev.x, ev.y, 32, "rgba(18, 12, 10, 0.55)", 22);
-			}
-		} else if (ev.kind === "explosion") {
-			this.sound.playExplosion();
-			this.addTrauma(0.45);
-			this.spawnBurst(ev.x, ev.y, 24, "#ff8a2b", 250);
-			this.spawnBurst(ev.x, ev.y, 10, "#ffd166", 180);
-			this.spawnShockwave(ev.x, ev.y, ev.radius || 96, "#ff8a2b", 0.34);
 		} else if (ev.kind === "shockwave") {
 			this.spawnShockwave(ev.x, ev.y, ev.radius || 76, ev.color || "#38f8ff", ev.life || 0.26);
 			this.spawnBurst(ev.x, ev.y, 12, ev.color || "#38f8ff", 190);
 			this.spawnDecal(ev.x, ev.y, 22, "rgba(30, 18, 48, 0.52)", 14);
 		} else if (ev.kind === "spark") {
 			this.spawnBurst(ev.x, ev.y, 4, ev.color || "#cbd5e1", 90);
-		} else if (ev.kind === "pickup") {
-			this.spawnFloatingText(ev.x, ev.y, ev.text || "", ev.color || "#ffd166");
-			if (ev.playerId === this.mpPlayerId) {
-				if (ev.pickupKind === "medkit") this.sound.playHeal();
-				else this.sound.playCoin();
-			}
-		} else if (ev.kind === "weapon_unlock") {
-			this.spawnFloatingText(ev.x, ev.y, ev.text || "UNLOCKED", ev.color || "#ffd166");
-			if (ev.playerId === this.mpPlayerId) this.sound.playUpgrade();
 		} else if (ev.kind === "weapon_equip") {
 			if (ev.playerId === this.mpPlayerId) this.sound.playUpgrade();
-		} else if (ev.kind === "telegraph") {
-			this.sound.playTelegraph(ev.sound || "charge");
-		} else if (ev.kind === "wave_start") {
-			this.sound.setMusicPlaying(true, ev.wave || 1);
-			if ((ev.wave || 1) > 1) this.sound.playWaveClear();
 		}
 	}
 	endDuelMatch(finalSnapshot) {
@@ -14783,11 +14733,7 @@ var ZombieSurvivalEngine = class {
 		this.mpSendInput = null;
 		this.mpSnapshot = null;
 		this.mpPlayers = [];
-		this.mpZombies = [];
 		this.mpBullets = [];
-		this.mpEnemyProjectiles = [];
-		this.mpAcidPools = [];
-		this.mpPickups = [];
 		this.mpChatFocused = false;
 		this.returnToTitle();
 	}
@@ -15043,14 +14989,6 @@ var ZombieSurvivalEngine = class {
 				best = p;
 			}
 		}
-		for (const z of this.mpZombies) {
-			if (z.aiState === "ko") continue;
-			const dSq = (z.x - px) ** 2 + (z.y - py) ** 2;
-			if (dSq < bestDistSq) {
-				bestDistSq = dSq;
-				best = z;
-			}
-		}
 		return best;
 	}
 	updateDuel(dt) {
@@ -15067,11 +15005,6 @@ var ZombieSurvivalEngine = class {
 			p.hurtFlash = Math.max(0, p.hurtFlash - dt);
 			p.muzzleFlash = Math.max(0, p.muzzleFlash - dt);
 			p.recoil = Math.max(0, p.recoil - dt * 28);
-		}
-		for (const z of this.mpZombies) {
-			z.rx += (z.x - z.rx) * interp;
-			z.ry += (z.y - z.ry) * interp;
-			z.hitFlash = Math.max(0, z.hitFlash - dt);
 		}
 		for (const b of this.mpBullets) {
 			b.x += b.vx * dt;
@@ -16068,16 +16001,6 @@ var ZombieSurvivalEngine = class {
 			ctx.fill();
 		}
 		ctx.globalAlpha = 1;
-		for (const pool of this.mpAcidPools) {
-			const alpha = Math.min(1, pool.life / 0.8) * 0.55;
-			ctx.fillStyle = `rgba(132, 204, 22, ${alpha.toFixed(3)})`;
-			ctx.beginPath();
-			ctx.arc(pool.x, pool.y, pool.r, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.strokeStyle = `rgba(217, 249, 157, ${(alpha * 1.1).toFixed(3)})`;
-			ctx.lineWidth = 2;
-			ctx.stroke();
-		}
 		const nowMs = performance.now();
 		const lampAlpha = 0.09 + Math.sin(nowMs * 0.008) * 0.03;
 		const beaconRed = Math.floor(nowMs / 340) % 2 === 0;
@@ -16098,80 +16021,11 @@ var ZombieSurvivalEngine = class {
 			ctx.drawImage(this.flashlightCache, 0, -Math.floor(this.flashlightCache.height / 2));
 			ctx.restore();
 		}
-		const coinAnimIdx = Math.floor(nowMs / 130) % 4;
-		for (const pk of this.mpPickups) {
-			const bobY = Math.sin(pk.bob + nowMs * 0.006) * 2.5;
-			ctx.fillStyle = "rgba(0,0,0,0.45)";
-			ctx.beginPath();
-			ctx.ellipse(pk.x, pk.y + 8, 7, 3.5, 0, 0, Math.PI * 2);
-			ctx.fill();
-			if (pk.kind === "coin") ctx.drawImage(this.sprites.coinFrames[coinAnimIdx], Math.round(pk.x - 8), Math.round(pk.y - 8 + bobY));
-			else ctx.drawImage(this.sprites.medkit, Math.round(pk.x - 11), Math.round(pk.y - 11 + bobY));
-		}
 		for (const obs of ARENA_OBSTACLES) {
 			ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
 			ctx.fillRect(obs.x + 5, obs.y + 7, obs.w, obs.h);
 			const sprite = obs.kind === "crate" ? this.sprites.crate : obs.kind === "barricade" ? this.sprites.barricade : obs.kind === "car" ? this.sprites.car : this.sprites.lamp;
 			ctx.drawImage(sprite, obs.x, obs.y);
-		}
-		for (const z of this.mpZombies) {
-			const set = this.sprites.zombies[z.kind] || this.sprites.zombies.walker;
-			const frame = z.hitFlash > 0 ? set.hit : set.frames[Math.floor(z.walkDist / 16) % 4];
-			if (z.aiState === "windup") {
-				const progress = 1 - Math.max(0, z.aiTimer / Math.max(0.01, z.aiDuration));
-				if (z.kind === "brute") {
-					ctx.save();
-					ctx.strokeStyle = `rgba(255, 76, 76, ${(0.35 + progress * 0.55).toFixed(2)})`;
-					ctx.lineWidth = 4;
-					ctx.setLineDash([8, 6]);
-					ctx.beginPath();
-					ctx.moveTo(z.rx, z.ry);
-					ctx.lineTo(z.rx + z.chargeDirX * 185, z.ry + z.chargeDirY * 185);
-					ctx.stroke();
-					ctx.setLineDash([]);
-					ctx.restore();
-				} else if (z.kind === "spitter") {
-					ctx.strokeStyle = `rgba(163, 230, 53, ${(0.4 + progress * 0.5).toFixed(2)})`;
-					ctx.lineWidth = 2;
-					ctx.beginPath();
-					ctx.arc(z.targetX, z.targetY, 32 - progress * 10, 0, Math.PI * 2);
-					ctx.stroke();
-				} else if (z.kind === "exploder") {
-					ctx.fillStyle = `rgba(255, 110, 40, ${(0.12 + progress * 0.24).toFixed(2)})`;
-					ctx.beginPath();
-					ctx.arc(z.rx, z.ry, 96 * progress, 0, Math.PI * 2);
-					ctx.fill();
-					ctx.strokeStyle = "#ff8a2b";
-					ctx.lineWidth = 2;
-					ctx.beginPath();
-					ctx.arc(z.rx, z.ry, 96, 0, Math.PI * 2);
-					ctx.stroke();
-				}
-			}
-			ctx.fillStyle = "rgba(0,0,0,0.45)";
-			ctx.beginPath();
-			ctx.ellipse(z.rx, z.ry + z.radius * 0.72, z.radius * 0.78, z.radius * 0.34, 0, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.save();
-			ctx.translate(Math.round(z.rx), Math.round(z.ry));
-			if (z.aiState === "ko") {
-				const koAlpha = Math.max(0, z.aiTimer / 0.34);
-				ctx.globalAlpha = koAlpha;
-				ctx.rotate(z.koRot * (1 - koAlpha));
-			} else if (Math.cos(z.facing) < 0) ctx.scale(-1, 1);
-			ctx.drawImage(frame, -Math.round(frame.width / 2), -Math.round(frame.height / 2));
-			ctx.restore();
-			if (z.aiState !== "ko" && z.hp < z.maxHp) {
-				const barW = z.kind === "brute" ? 38 : 24;
-				const bx = Math.round(z.rx - barW / 2);
-				const by = Math.round(z.ry - z.radius - 10);
-				ctx.fillStyle = "#090c10";
-				ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
-				ctx.fillStyle = "#3f1d24";
-				ctx.fillRect(bx, by, barW, 3);
-				ctx.fillStyle = z.kind === "brute" ? "#f59e0b" : "#e11d48";
-				ctx.fillRect(bx, by, Math.max(1, Math.round(z.hp / z.maxHp * barW)), 3);
-			}
 		}
 		for (const pl of this.mpPlayers) {
 			if (pl.hp <= 0) continue;
@@ -16263,17 +16117,6 @@ var ZombieSurvivalEngine = class {
 			ctx.stroke();
 		}
 		ctx.globalAlpha = 1;
-		for (const ep of this.mpEnemyProjectiles) {
-			ctx.strokeStyle = "rgba(132, 204, 22, 0.45)";
-			ctx.lineWidth = 2;
-			ctx.beginPath();
-			ctx.arc(ep.tx, ep.ty, 22, 0, Math.PI * 2);
-			ctx.stroke();
-			ctx.fillStyle = "#a3e635";
-			ctx.beginPath();
-			ctx.arc(ep.x, ep.y, 6, 0, Math.PI * 2);
-			ctx.fill();
-		}
 		for (const p of this.particles) {
 			if (!p.active) continue;
 			ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
@@ -16800,8 +16643,8 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "mp-duel-meta",
 					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["$", p.coins] }),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["K ", p.kills] })
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["DMG ", p.damageDealt || 0] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: (p.activeWeapon || "pistol").toUpperCase() })
 					]
 				})
 			]
@@ -16820,10 +16663,10 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "mp-duel-center hud-text-stroke",
 						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-wave-pill", children: ["WAVE ", snapshot ? snapshot.wave : 1] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mp-duel-wave-pill", children: "1V1 DUEL" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 								className: "mp-duel-subpill",
-								children: [formatSurvivalTime(snapshot ? snapshot.elapsedSec : 0), " · ", snapshot ? snapshot.zombiesRemaining : 0, " LEFT"]
+								children: formatSurvivalTime(snapshot ? snapshot.elapsedSec : 0)
 							})
 						]
 					}),
@@ -16834,9 +16677,9 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								className: "mp-duel-actions",
 								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: "mp-mobile-wave",
-										children: ["W", snapshot ? snapshot.wave : 1, " · ", snapshot ? snapshot.zombiesRemaining : 0]
+										children: formatSurvivalTime(snapshot ? snapshot.elapsedSec : 0)
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 										type: "button",
@@ -16877,16 +16720,6 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 					})
 				]
 			}),
-			snapshot && snapshot.waveBanner && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "fixed top-[84px] left-1/2 -translate-x-1/2 pointer-events-none",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "bg-[#121720]/90 border-2 border-[#c83333] px-4 py-1.5 shadow-[0_4px_0_rgba(6,9,13,0.9)]",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "font-pixel text-xs text-[#ffd166] tracking-wider whitespace-nowrap",
-						children: snapshot.waveBanner
-					})
-				})
-			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "mp-duel-weapons-wrap",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -16895,14 +16728,12 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 					"aria-label": "Weapons",
 					children: WEAPON_ORDER.map((wid) => {
 						const spec = WEAPONS[wid];
-						const unlocked = me ? me.unlockedWeapons.includes(wid) : wid === "pistol";
 						const active = me ? me.activeWeapon === wid : wid === "pistol";
-						const canBuy = !unlocked && me && me.coins >= spec.cost;
 						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							tabIndex: -1,
 							onClick: (e) => { e.currentTarget.blur(); onSelectWeapon(wid); },
-							className: `pixel-btn min-h-[38px] px-1.5 sm:px-2.5 py-1 flex flex-col items-start justify-center cursor-pointer whitespace-nowrap ${active ? "bg-[#253142] border-[#ffd166] text-[#eef2f6]" : unlocked ? "bg-[#141a24]/95 border-[#384457] text-[#c3d0e0]" : canBuy ? "bg-[#3d2809] border-[#ffd166] text-[#fff8dc]" : "bg-[#10141c]/85 border-[#252d3a] text-[#6d7c91]"}`,
+							className: `pixel-btn min-h-[38px] px-1.5 sm:px-2.5 py-1 flex flex-col items-start justify-center cursor-pointer whitespace-nowrap ${active ? "bg-[#253142] border-[#ffd166] text-[#eef2f6]" : "bg-[#141a24]/95 border-[#384457] text-[#c3d0e0]"}`,
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex items-center gap-1 text-[9px] font-mono-num",
@@ -16913,7 +16744,7 @@ var DuelHud = ({ snapshot, myPlayerId, audioMuted, isTouchMode, chatOpen, unread
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 									className: "text-[9px] font-mono-num text-[#9fb0c4] hidden sm:block",
-									children: unlocked ? "READY" : `${spec.cost} $`
+									children: active ? "EQUIPPED" : "READY"
 								})
 							]
 						}, wid);
@@ -16982,8 +16813,8 @@ var DuelResultModal = ({ result, myPlayerId, rematchReadyIds, opponentLeft, onRe
 	const iReady = rematchReadyIds.includes(myPlayerId);
 	const reasonText =
 		result.reason === "disconnect" ? "Opponent disconnected." :
-		result.reason === "draw" ? "Both survivors fell at the same time." :
-		`${result.winnerName} survived the duel!`;
+		result.reason === "draw" ? "Both duelists fell at the same time." :
+		`${result.winnerName} won the 1v1 duel!`;
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "mp-overlay",
 		role: "dialog",
@@ -17010,8 +16841,7 @@ var DuelResultModal = ({ result, myPlayerId, rematchReadyIds, opponentLeft, onRe
 								children: [p.nickname, p.id === result.winnerId ? " ★" : ""]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-subpill", children: ["HP: ", p.hp, "/", p.maxHp] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-subpill", children: ["DMG: ", p.damageDealt] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-subpill", children: ["ZOMBIES: ", p.kills] })
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "mp-duel-subpill", children: ["DMG: ", p.damageDealt] })
 						]
 					}, p.id))
 				}),
